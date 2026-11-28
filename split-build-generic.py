@@ -169,8 +169,10 @@ try:
     else:
         fail(f"unknown PROVIDER {PROVIDER!r} (want seek100 or xingchi)")
 
-    # 1. fresh kit (public, no auth)
-    if not (KIT / "cli" / "makefun.mjs").exists():
+    # 1. fresh kit (public, no auth). The generic driver never runs the kit
+    # CLI (bundle/check/submit happen on the VM), so RULES.txt is the kit
+    # presence marker — payloads ship a slim kit without the 44MB cli/.
+    if not (KIT / "RULES.txt").exists():
         KITDIR.mkdir(parents=True, exist_ok=True)
         tarball = KITDIR / "kit.tar.gz"
         r = None
@@ -184,7 +186,7 @@ try:
             fail("kit download failed", tail=(r.stdout + r.stderr)[-500:])
         r = run(["tar", "xzf", str(tarball), "-C", str(KITDIR)], timeout=300)
         tarball.unlink(missing_ok=True)
-        if not (KIT / "cli" / "makefun.mjs").exists():
+        if not (KIT / "RULES.txt").exists():
             fail("kit unpack failed", tail=(r.stdout + r.stderr)[-500:])
         log("kit ready")
     mark("kit_done")
@@ -290,6 +292,16 @@ try:
              resume_tail=(r.stdout + r.stderr)[-800:])
     run(["git", "fetch", str(bundle_path), "HEAD"], cwd=REPO, timeout=120)
     run(["git", "reset", "--hard", "FETCH_HEAD"], cwd=REPO, timeout=120)
+    # the commit must actually CONTAIN every expected deliverable — a resume
+    # session that commits only part of the tree (e.g. just LICENSE) fails
+    # the kit's entrypoint/thinking checks at finish time; catch it here.
+    if EXPECT:
+        tree = run(["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=REPO, timeout=60).stdout.split()
+        not_in_tree = [p for p in EXPECT
+                       if p not in tree and not any(t.startswith(p.rstrip("/") + "/") for t in tree)]
+        if not_in_tree:
+            fail(f"commit is missing deliverables: {not_in_tree}",
+                 tail="resume session's commit does not contain all deliverables")
     sha = run(["git", "rev-parse", "HEAD"], cwd=REPO).stdout.strip()
     result["commit"] = sha
     result["ok"] = True

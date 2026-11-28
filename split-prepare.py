@@ -128,6 +128,7 @@ def main():
     ap.add_argument("--no-push", action="store_true", help="build payload but do not commit/push")
     ap.add_argument("--expect", default="", help="generic driver: comma list of repo-relative deliverable paths that must exist after the build")
     ap.add_argument("--shoot", default="", help="generic driver: screenshot mode ('app' = serve app/ into screenshots/)")
+    ap.add_argument("--slim-kit", action="store_true", help="ship a slim kit in the payload: drop the kit's cli/ (44MB, unused by the generic driver) and practice/reference images (manifest kept)")
     args = ap.parse_args()
     N, SLUG = args.n, args.slug
     TITLE = args.title or TITLES.get(SLUG, SLUG)
@@ -296,7 +297,18 @@ def main():
         # have to download it fresh and hit the same 503 overloaded endpoint).
         # split-build-one.py / split-submit-one.py skip their download when
         # kit/<slug>-kit/cli/makefun.mjs already exists.
-        if kit.exists(): tf.add(kit, arcname=f"kit/{SLUG}-kit")
+        if kit.exists():
+            if args.slim_kit:
+                def _slim(ti):
+                    parts = ti.name.split("/")
+                    if "cli" in parts:
+                        return None
+                    if "reference" in parts and ti.name.lower().endswith((".png", ".jpg", ".jpeg")):
+                        return None
+                    return ti
+                tf.add(kit, arcname=f"kit/{SLUG}-kit", filter=_slim)
+            else:
+                tf.add(kit, arcname=f"kit/{SLUG}-kit")
         if shoot_src.exists(): tf.add(shoot_src, arcname="shoot-news105.mjs")
         shoot_site_src = MAKEFUN / "shoot-tools" / "shoot-site.mjs"
         if shoot_site_src.exists(): tf.add(shoot_site_src, arcname="shoot-site.mjs")
