@@ -128,7 +128,27 @@ jobs:
       SEEK100_API_KEY_43: ${{ secrets.SEEK100_API_KEY_43 }}
       BUNDLE_PASSPHRASE: ${{ secrets.BUNDLE_PASSPHRASE }}
     steps:
-      - uses: actions/checkout@v4
+      # Sparse partial checkout (fix 2 Dec 2026): the HEAD tree carries
+      # ~10 GB of encrypted payloads even after pruning closed bounties,
+      # and a full checkout overflowed runner disks (ENOSPC at checkout,
+      # run #67: 20/20 jobs failed before building). Each job needs only
+      # the repo-root scripts/configs plus its OWN account's payload, so
+      # fetch treeless (blob filter) and check out just those paths;
+      # missing blobs are fetched on demand during checkout.
+      - name: Checkout (sparse — root files + this account's payload only)
+        env:
+          SLUG: ${{ inputs.slug }}
+          N: ${{ matrix.n }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 --filter=blob:none origin "${{ github.sha }}"
+          git sparse-checkout set --no-cone "/*" "!/payloads/*/*" "/payloads/$SLUG/acct-$N.enc"
+          git checkout -q FETCH_HEAD
+          git remote set-url origin "https://github.com/${{ github.repository }}.git"
+          test -f split-build-one.py && test -f "payloads/$SLUG/acct-$N.enc"
+          echo "checkout OK: $(du -sh . | cut -f1) on disk"
 
       - uses: actions/setup-node@v4
         with:
