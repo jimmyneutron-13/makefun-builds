@@ -1,5 +1,6 @@
-# DRAFT — NOT PUSHED YET (prepared 3 Dec 2026 ~13:00 WIB, research stage).
-# PAT-free rescue for wave-1 artifacts.
+# PAT-free rescue for wave-1 artifacts (prepared 3 Dec 2026 ~13:00 WIB).
+# Run #1 failed at publish: gh had no .git context (no checkout step) ->
+# "fatal: not a git repository". Fixed by setting GH_REPO in each publish step.
 #
 # Problem: makefun-build-split runs #73/74/75 finished Success (100 artifacts
 # each), but the VM cannot download them: browser download failed 3x (only
@@ -78,6 +79,7 @@ jobs:
       - name: Publish release wave1-air
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view wave1-air >/dev/null 2>&1; then
             gh release upload wave1-air fetched/air-split-result-*.zip --clobber
@@ -108,6 +110,7 @@ jobs:
       - name: Publish release wave1-cake
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view wave1-cake >/dev/null 2>&1; then
             gh release upload wave1-cake fetched/cake-split-result-*.zip --clobber
@@ -138,6 +141,7 @@ jobs:
       - name: Publish release wave1-slogan
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view wave1-slogan >/dev/null 2>&1; then
             gh release upload wave1-slogan fetched/slogan-split-result-*.zip --clobber
