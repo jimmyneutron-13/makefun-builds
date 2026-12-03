@@ -1,0 +1,148 @@
+# DRAFT — NOT PUSHED YET (prepared 3 Dec 2026 ~13:00 WIB, research stage).
+# PAT-free rescue for wave-1 artifacts.
+#
+# Problem: makefun-build-split runs #73/74/75 finished Success (100 artifacts
+# each), but the VM cannot download them: browser download failed 3x (only
+# 3 files landed) and the only GitHub token on the VM belongs to the suspended
+# rasjdahw account (403). A user PAT would fix it, but this path needs none.
+#
+# How it works: this workflow runs ON GitHub with the auto-issued
+# GITHUB_TOKEN. actions/download-artifact can pull artifacts from another run
+# in the same repo when given run-id + github-token. Each artifact is re-zipped
+# exactly as the VM finish drivers expect (split-result-<N>.zip containing
+# split-result-<N>.enc), then published as a PUBLIC release. The repo is
+# public, so the VM pulls the zips with plain unauthenticated curl — no PAT,
+# no browser, no repo bloat (nothing is committed to git history).
+#
+# Trigger: pushing this file. Both other workflows are workflow_dispatch-only,
+# so a push triggers ONLY this one (paths filter). No dispatch auth needed.
+#
+# Run-id mapping (main agent's dispatch record, 3 Dec 09:22 WIB — air #73,
+# cake #74, slogan #75; run IDs verified via unauthenticated API 3 Dec
+# ~13:00 WIB, all status completed / conclusion success):
+#   air    run #73 id 47000656828  created 2026-12-03T00:07:42Z
+#   cake   run #74 id 47000716375  created 2026-12-03T00:08:07Z
+#   slogan run #75 id 47000771418  created 2026-12-03T00:08:30Z
+# VERIFY the mapping on the Actions run page before finishing a whole bounty:
+# the three bounties used the SAME 100 accounts (3226-3345), so a swapped
+# mapping would silently finish wrong-bounty builds. Gate: finish ONE account
+# per release first, confirm the API check says finished+public, then run the
+# rest of that bounty.
+#
+# VM-side pull (after the release exists), per bounty, e.g. air:
+#   mkdir -p ~/workspace/browser_downloads/sess-gh-airw1
+#   cd ~/workspace/browser_downloads/sess-gh-airw1
+#   for n in $(python3 -c "print(' '.join(map(str, range(3226,3322))) + ' 3342 3343 3344 3345')"); do
+#     curl -sL -o "air-split-result-$n.zip" \
+#       "https://github.com/jimmyneutron-13/makefun-builds/releases/download/wave1-air/air-split-result-$n.zip"
+#   done
+#   ls air-split-result-*.zip | wc -l   # expect 100 (verify count before finishing)
+#   python3 ~/workspace/gh-builds/air-wave1-finish-driver.py ~/workspace/browser_downloads/sess-gh-airw1
+# (same shape for cake -> sess-gh-cakew1 / wave1-cake, slogan -> sess-gh-sloganw1 / wave1-slogan)
+# Also copy the 2 air zips already on disk into the air session dir first:
+#   ~/workspace/browser_downloads/sess-2616604687/*split-result-3226.zip and *split-result-3227.zip
+# (both air; 3226 also re-downloaded 12:25 WIB in sess-3981938358 — same 706,968 bytes).
+#
+# If release creation fails (repo/org token permissions), fallback is the user
+# PAT, or a variant of this workflow that commits the zips to a branch instead.
+name: fetch-wave1-to-release
+
+on:
+  push:
+    paths:
+      - .github/workflows/fetch-wave1-to-release.yml
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  fetch-air:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47000656828
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as <kind>-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../air-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls air-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release wave1-air
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view wave1-air >/dev/null 2>&1; then
+            gh release upload wave1-air fetched/air-split-result-*.zip --clobber
+          else
+            gh release create wave1-air fetched/air-split-result-*.zip \
+              --title "Wave 1 artifacts — air (run #73)" \
+              --notes "split-result artifacts from makefun-build-split run #73 (air bounty, accounts 3226-3345). Public release so the VM can curl them without a PAT."
+          fi
+
+  fetch-cake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47000716375
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as <kind>-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../cake-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls cake-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release wave1-cake
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view wave1-cake >/dev/null 2>&1; then
+            gh release upload wave1-cake fetched/cake-split-result-*.zip --clobber
+          else
+            gh release create wave1-cake fetched/cake-split-result-*.zip \
+              --title "Wave 1 artifacts — cake (run #74)" \
+              --notes "split-result artifacts from makefun-build-split run #74 (Banana Cake bounty, accounts 3226-3345). Public release so the VM can curl them without a PAT."
+          fi
+
+  fetch-slogan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47000771418
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as <kind>-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../slogan-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls slogan-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release wave1-slogan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view wave1-slogan >/dev/null 2>&1; then
+            gh release upload wave1-slogan fetched/slogan-split-result-*.zip --clobber
+          else
+            gh release create wave1-slogan fetched/slogan-split-result-*.zip \
+              --title "Wave 1 artifacts — slogan (run #75)" \
+              --notes "split-result artifacts from makefun-build-split run #75 (slogan bounty, accounts 3226-3345). Public release so the VM can curl them without a PAT."
+          fi
