@@ -1,0 +1,74 @@
+name: fetch-wave2-to-release
+
+on:
+  push:
+    paths:
+      - .github/workflows/fetch-wave2-to-release.yml
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  fetch-air:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47073583109
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as <kind>-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../air-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls air-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release wave2-air
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view wave2-air >/dev/null 2>&1; then
+            gh release upload wave2-air fetched/air-split-result-*.zip --clobber
+          else
+            gh release create wave2-air fetched/air-split-result-*.zip \
+              --title "Wave 2 artifacts — air (run #76)" \
+              --notes "split-result artifacts from makefun-build-split run #76 (air bounty, accounts 3346-3444). Public release so the VM can curl them without a PAT."
+          fi
+
+
+  fetch-slogan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47078650424
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as <kind>-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../slogan-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls slogan-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release wave2-slogan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view wave2-slogan >/dev/null 2>&1; then
+            gh release upload wave2-slogan fetched/slogan-split-result-*.zip --clobber
+          else
+            gh release create wave2-slogan fetched/slogan-split-result-*.zip \
+              --title "Wave 2 artifacts — slogan (run #77)" \
+              --notes "split-result artifacts from makefun-build-split run #77 (slogan bounty, accounts 3346-3444). Public release so the VM can curl them without a PAT."
+          fi
