@@ -1,0 +1,51 @@
+name: fetch-checkers-to-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "build-split run id to fetch artifacts from"
+        required: true
+        default: "0"
+      tag:
+        description: "release tag to publish the artifacts under"
+        required: true
+        default: "checkers-gh-1"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  fetch-checkers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          pattern: split-result-*
+          path: fetched
+          github-token: ${{ github.token }}
+      - name: Re-zip artifacts as checkers-split-result-<N>.zip
+        run: |
+          cd fetched
+          for d in split-result-*/; do
+            n="${d#split-result-}"; n="${n%/}"
+            (cd "$d" && zip -qr "../checkers-split-result-$n.zip" "split-result-$n.enc")
+          done
+          echo "zips: $(ls checkers-split-result-*.zip | wc -l)"
+          du -sh .
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" fetched/checkers-split-result-*.zip --clobber
+          else
+            gh release create "$TAG" fetched/checkers-split-result-*.zip \
+              --title "Checkers GH artifacts — $TAG (run $RUN_ID)" \
+              --notes "split-result artifacts from makefun-build-split run $RUN_ID (tiny-checkers-01-run-20261201, github_slice accounts). Public release so the VM can curl them without a PAT."
+          fi
