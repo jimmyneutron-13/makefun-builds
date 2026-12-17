@@ -23,13 +23,22 @@ jobs:
           MODIFIED: ${{ toJSON(github.event.head_commit.modified) }}
           SHA: ${{ github.sha }}
         run: |
+          set -x
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 --filter=blob:none origin "$SHA"
+          git sparse-checkout set --no-cone "/waves/*"
+          git checkout -q FETCH_HEAD
+          ls -la waves/
           python3 - <<'PY'
-          import json, os, urllib.request
-          changed=(json.loads(os.environ["ADDED"] or "[]") or [])+(json.loads(os.environ["MODIFIED"] or "[]") or [])
-          manifests=[c for c in changed if c.startswith("waves/") and c.endswith(".json")]
-          if not manifests: raise SystemExit("no wave manifest in push")
-          url=f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/{os.environ['SHA']}/{manifests[-1]}"
-          man=json.load(urllib.request.urlopen(url,timeout=60))
+          import glob, json, os
+          changed=(json.loads(os.environ.get("ADDED") or "[]") or [])+(json.loads(os.environ.get("MODIFIED") or "[]") or [])
+          print("changed:",changed)
+          manifests=[c for c in changed if c.startswith("waves/") and c.endswith(".json") and os.path.exists(c)]
+          if not manifests:
+              manifests=sorted(glob.glob("waves/*.json"))
+          print("manifests:",manifests)
+          man=json.load(open(manifests[-1]))
           jobs=man["jobs"][:100]
           print(f"wave {man['tag']}: {len(jobs)} jobs")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:
