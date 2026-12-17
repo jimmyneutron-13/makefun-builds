@@ -25,7 +25,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
-          changed=json.loads(os.environ["ADDED"] or "[]")+json.loads(os.environ["MODIFIED"] or "[]")
+          changed=(json.loads(os.environ["ADDED"] or "[]") or [])+(json.loads(os.environ["MODIFIED"] or "[]") or [])
           manifests=[c for c in changed if c.startswith("waves/") and c.endswith(".json")]
           if not manifests: raise SystemExit("no wave manifest in push")
           url=f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/{os.environ['SHA']}/{manifests[-1]}"
