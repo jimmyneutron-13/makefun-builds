@@ -147,6 +147,25 @@ try:
             fail("seek100.config.toml missing from repo checkout")
         PROFILE = "seek100"
         log(f"using seek100 via LiteLLM proxy (SEEK100 slot {os.environ.get('SEEK100_SLOT', '?')}/8)")
+    elif PROVIDER == "jarvisai":
+        # JarvisAI key rides inside the encrypted payload (no repo secret
+        # needed); profile written locally, key via env only.
+        cred_file = BASE / "jarvisai-credentials.json"
+        if not cred_file.exists():
+            fail("jarvisai-credentials.json missing from payload")
+        try:
+            _key = json.loads(cred_file.read_text())["api_key"]
+        except Exception:
+            fail("jarvisai credentials unreadable")
+        os.environ["JARVISAI_API_KEY"] = "".join(_key.split())
+        prof = codex_home / "jarvisai.config.toml"
+        prof.write_text(
+            'model = "gpt-6.1-sol"\nmodel_provider = "jarvisai"\n\n'
+            '[model_providers.jarvisai]\nname = "jarvisai"\n'
+            'base_url = "https://jarvisai.to/v1"\n'
+            'env_key = "JARVISAI_API_KEY"\nwire_api = "responses"\n')
+        PROFILE = "jarvisai"
+        log("using JarvisAI gpt-6.1-sol via payload credentials")
     elif PROVIDER == "xingchi":
         # Xingchi key pool: same 14-slot logic as gh-build-one.py (slot number only in log)
         _pool = []

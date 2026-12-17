@@ -1,0 +1,124 @@
+name: makefun-build-wave
+# Push-triggered build wave (17 Dec 2026): commit waves/<wave>.json +
+# payloads/<slug>/acct-<N>.enc, this workflow builds max 20 parallel.
+# BUILD ONLY — bundle/check/submit happen on the VM (make.fun cancels
+# submissions sent from runners). Encrypted results go to a public
+# Release named by the manifest so the VM can curl them without a PAT.
+on:
+  push:
+    branches: [main]
+    paths: ["waves/*.json"]
+permissions:
+  contents: write
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      tag: ${{ steps.pick.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          sparse-checkout: waves
+      - id: pick
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          changed = subprocess.run(["git","diff","--name-only","HEAD^","HEAD"],
+                                   capture_output=True,text=True).stdout.split()
+          manifests=[c for c in changed if c.startswith("waves/") and c.endswith(".json")]
+          if not manifests: raise SystemExit("no wave manifest in push")
+          man=json.load(open(manifests[-1]))
+          jobs=man["jobs"][:100]
+          print(f"wave {man['tag']}: {len(jobs)} jobs")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write("matrix="+json.dumps({"include":jobs})+"\n")
+              f.write(f"tag={man['tag']}\n")
+          PY
+      - name: Create release for results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "GH build results $TAG" \
+            --notes "Encrypted split-result artifacts (build only, VM finishes)."
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      BUNDLE_PASSPHRASE: ${{ secrets.BUNDLE_PASSPHRASE }}
+      PROVIDER: jarvisai
+    steps:
+      - name: Checkout (sparse — root files + this payload only)
+        env:
+          SLUG: ${{ matrix.slug }}
+          N: ${{ matrix.n }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 --filter=blob:none origin "${{ github.sha }}"
+          git sparse-checkout set --no-cone "/*" "!/payloads/*/*" "!/bundles/*" "/payloads/$SLUG/acct-$N.enc"
+          git checkout -q FETCH_HEAD
+          git remote set-url origin "https://github.com/${{ github.repository }}.git"
+          test -f split-build-generic.py && test -f "payloads/$SLUG/acct-$N.enc"
+          echo "checkout OK: $(du -sh . | cut -f1)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Decrypt payload
+        env:
+          SLUG: ${{ matrix.slug }}
+          N: ${{ matrix.n }}
+        run: |
+          export BUNDLE_PASSPHRASE="$(printf %s "$BUNDLE_PASSPHRASE" | tr -d '[:space:]')"
+          echo "BUNDLE_PASSPHRASE=$BUNDLE_PASSPHRASE" >> "$GITHUB_ENV"
+          SPLIT_BASE="$RUNNER_TEMP/split-acct-$N"
+          echo "SPLIT_BASE=$SPLIT_BASE" >> "$GITHUB_ENV"
+          mkdir -p "$SPLIT_BASE"
+          FIXED="/home/runner/work/_temp/split-acct-$N"
+          if [ "$SPLIT_BASE" != "$FIXED" ]; then
+            mkdir -p "$(dirname "$FIXED")"; ln -sfn "$SPLIT_BASE" "$FIXED"
+          fi
+          openssl enc -d -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+            -in "payloads/$SLUG/acct-$N.enc" -out /tmp/payload.tar -pass env:BUNDLE_PASSPHRASE
+          tar xf /tmp/payload.tar -C "$SPLIT_BASE"
+          rm -f /tmp/payload.tar
+          ls "$SPLIT_BASE"
+      - name: Install Codex
+        run: npm install -g @openai/codex@0.170.0
+      - name: Build account ${{ matrix.n }}
+        run: |
+          python3 split-build-generic.py ${{ matrix.n }} || true
+          test -f split-result-${{ matrix.n }}.enc || echo "WARNING: no encrypted result"
+      - name: Publish encrypted result to release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          N: ${{ matrix.n }}
+          SLUG: ${{ matrix.slug }}
+        run: |
+          if [ -f "split-result-$N.enc" ]; then
+            cp "split-result-$N.enc" "result-$SLUG-$N.enc"
+            for i in 1 2 3 4 5; do
+              gh release upload "$TAG" "result-$SLUG-$N.enc" --clobber \
+                --repo "$GITHUB_REPOSITORY" && break || sleep 10
+            done
+          fi
+      - name: Upload encrypted result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: split-result-${{ matrix.slug }}-${{ matrix.n }}
+          path: split-result-${{ matrix.n }}.enc
+          retention-days: 14
+          if-no-files-found: warn
